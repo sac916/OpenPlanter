@@ -101,6 +101,42 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "log_evidence",
+        "description": "Log evidence for investigation tracking. Creates entries in evidence.jsonl to document entity relationships, sources, and confidence levels.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "entity": {
+                    "type": "string",
+                    "description": "Main entity being documented (e.g., 'Brock Pierce').",
+                },
+                "relationship": {
+                    "type": "string",
+                    "description": "Type of relationship or finding (e.g., 'co-founder', 'board member').",
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Source of evidence (e.g., 'jmail.world email 2014-03-15', 'SEC filing 2018-Q2').",
+                },
+                "confidence": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high"],
+                    "description": "Confidence level in this evidence (low/medium/high).",
+                },
+                "target": {
+                    "type": "string",
+                    "description": "Related entity if applicable (e.g., 'Tether', 'Bitfinex').",
+                },
+                "notes": {
+                    "type": "string",
+                    "description": "Optional additional context or notes about this evidence.",
+                },
+            },
+            "required": ["entity", "relationship", "source"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "read_file",
         "description": "Read the contents of a file in the workspace. Lines are numbered LINE:HASH|content by default for use with hashline_edit. Set hashline=false for plain N|content.",
         "parameters": {

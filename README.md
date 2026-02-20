@@ -11,6 +11,9 @@ pip install -e .
 # Configure API keys (interactive prompt)
 openplanter-agent --configure-keys
 
+# Investigation mode (recommended for research workflows)
+openplanter-agent --workspace /path/to/your/investigation --preset investigation
+
 # Launch the TUI
 openplanter-agent --workspace /path/to/your/project
 ```
@@ -20,6 +23,8 @@ Or run a single task headlessly:
 ```bash
 openplanter-agent --task "Cross-reference vendor payments against lobbying disclosures and flag overlaps" --workspace ./data
 ```
+
+**New to investigation workflows?** See [INVESTIGATION.md](INVESTIGATION.md) for templates, best practices, and security guidance.
 
 ### Docker
 
@@ -45,7 +50,7 @@ All keys can also be set with an `OPENPLANTER_` prefix (e.g. `OPENPLANTER_OPENAI
 
 ## Agent Tools
 
-The agent has access to 19 tools, organized around its investigation workflow:
+The agent has access to 20 tools, organized around its investigation workflow:
 
 **Dataset ingestion & workspace** — `list_files`, `search_files`, `repo_map`, `read_file`, `write_file`, `edit_file`, `hashline_edit`, `apply_patch` — load, inspect, and transform source datasets; write structured findings.
 
@@ -53,9 +58,29 @@ The agent has access to 19 tools, organized around its investigation workflow:
 
 **Web** — `web_search` (Exa), `fetch_url` — pull public records, verify entities, and retrieve supplementary data.
 
+**Evidence tracking** — `log_evidence` — track entity relationships, sources, and confidence levels to `evidence.jsonl` for investigation workflows.
+
 **Planning & delegation** — `think`, `subtask`, `execute`, `list_artifacts`, `read_artifact` — decompose investigations into focused sub-tasks, each with acceptance criteria and independent verification.
 
 In **recursive mode** (the default), the agent spawns sub-agents via `subtask` and `execute` to parallelize entity resolution, cross-dataset linking, and evidence-chain construction across large investigations.
+
+## Investigation Features (New)
+
+**🔒 Security Hardening:**
+- **Audit logging** - All shell commands, file operations, and web requests logged to `.openplanter/audit.log`
+- **Secrets detection** - Pattern-based scanning blocks commands containing API keys, AWS credentials, SSH keys
+- **Network tracking** - Monitor and log all network activity; offline mode available
+
+**📊 Investigation UX:**
+- **Evidence tracker** - `log_evidence()` tool creates structured evidence trails in `evidence.jsonl`
+- **Session summaries** - Auto-generated session summaries with findings, entities, files created
+- **Investigation templates** - Pre-built templates for entity profiles, relationship mapping, timelines, cross-reference
+
+**💰 Cost Controls:**
+- **Configuration presets** - `--preset investigation|quick|deep|offline` for different use cases
+- **Token warnings** - Track cumulative token usage (future: budget limits)
+
+See [INVESTIGATION.md](INVESTIGATION.md) for detailed guide and [SECURITY.md](SECURITY.md) for security architecture.
 
 ## CLI Reference
 

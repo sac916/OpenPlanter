@@ -28,6 +28,9 @@ from .patching import (
     apply_agent_patch,
     parse_agent_patch,
 )
+from .audit import AuditLogger
+from .evidence import EvidenceTracker
+from .security import scan_for_secrets, scan_for_network_activity, format_secret_warning
 
 _WS_RE = _re.compile(r"\s+")
 _HASHLINE_PREFIX_RE = _re.compile(r"^\d+:[0-9a-f]{2}\|")
@@ -55,6 +58,12 @@ class WorkspaceTools:
     max_search_hits: int = 200
     exa_api_key: str | None = None
     exa_base_url: str = "https://api.exa.ai"
+    # Investigation features
+    enable_audit_logging: bool = True
+    enable_secrets_detection: bool = True
+    enable_network_tracking: bool = True
+    allow_secrets: bool = False
+    offline_mode: bool = False
 
     def __post_init__(self) -> None:
         self.root = self.root.expanduser().resolve()
@@ -69,6 +78,9 @@ class WorkspaceTools:
         self._parallel_write_claims: dict[str, dict[Path, str]] = {}
         self._parallel_lock = threading.Lock()
         self._scope_local = threading.local()
+        # Investigation tools
+        self.audit_logger = AuditLogger(self.root) if self.enable_audit_logging else None
+        self.evidence_tracker = EvidenceTracker(self.root)
 
     def _clip(self, text: str, max_chars: int) -> str:
         if len(text) <= max_chars:
@@ -139,9 +151,39 @@ class WorkspaceTools:
                 )
 
     def run_shell(self, command: str, timeout: int | None = None) -> str:
+        # Check shell policy
         policy_error = self._check_shell_policy(command)
         if policy_error:
             return policy_error
+        
+        # Security checks
+        if self.enable_secrets_detection and not self.allow_secrets:
+            detections = scan_for_secrets(command)
+            if any(d.confidence == "high" for d in detections):
+                warning = format_secret_warning(detections)
+                if self.audit_logger:
+                    self.audit_logger.log_secrets_detected(
+                        command,
+                        [d.pattern_type for d in detections]
+                    )
+                return warning
+        
+        # Network activity tracking
+        if self.enable_network_tracking:
+            network_activity = scan_for_network_activity(command)
+            if network_activity:
+                if self.offline_mode and any(
+                    a in network_activity for a in ['curl_request', 'wget_request']
+                ):
+                    return "BLOCKED: Network commands disabled in offline mode."
+                
+                if self.audit_logger:
+                    self.audit_logger.log_network_warning(
+                        "network_command_detected",
+                        command,
+                        {"activity_types": network_activity}
+                    )
+        
         effective_timeout = max(1, min(timeout or self.command_timeout_sec, 600))
         try:
             proc = subprocess.Popen(
@@ -165,12 +207,22 @@ class WorkspaceTools:
                 proc.kill()
             proc.wait()
             return f"$ {command}\n[timeout after {effective_timeout}s — processes killed]"
+        
         merged = (
             f"$ {command}\n"
             f"[exit_code={proc.returncode}]\n"
             f"[stdout]\n{out}\n"
             f"[stderr]\n{err}"
         )
+        
+        # Audit logging
+        if self.audit_logger:
+            self.audit_logger.log_shell_exec(
+                command=command,
+                exit_code=proc.returncode,
+                output_size=len(out) + len(err)
+            )
+        
         return self._clip(merged, self.max_shell_output_chars)
 
     def run_shell_bg(self, command: str) -> str:
@@ -492,6 +544,12 @@ class WorkspaceTools:
         except OSError as exc:
             return f"Failed to read file {path}: {exc}"
         self._files_read.add(resolved)
+        
+        # Audit logging
+        if self.audit_logger:
+            rel = resolved.relative_to(self.root).as_posix()
+            self.audit_logger.log_file_read(rel, len(text))
+        
         clipped = self._clip(text, self.max_file_chars)
         rel = resolved.relative_to(self.root).as_posix()
         if hashline:
@@ -507,7 +565,8 @@ class WorkspaceTools:
 
     def write_file(self, path: str, content: str) -> str:
         resolved = self._resolve_path(path)
-        if resolved.exists() and resolved.is_file() and resolved not in self._files_read:
+        file_existed = resolved.exists()
+        if file_existed and resolved.is_file() and resolved not in self._files_read:
             return (
                 f"BLOCKED: {path} already exists but has not been read. "
                 f"Use read_file('{path}') first, then edit via apply_patch or write_file."
@@ -523,6 +582,11 @@ class WorkspaceTools:
             return f"Failed to write {path}: {exc}"
         self._files_read.add(resolved)
         rel = resolved.relative_to(self.root).as_posix()
+        
+        # Audit logging
+        if self.audit_logger:
+            self.audit_logger.log_file_write(rel, len(content), created=not file_existed)
+        
         return f"Wrote {len(content)} chars to {rel}"
 
     def edit_file(self, path: str, old_text: str, new_text: str) -> str:
@@ -567,6 +631,11 @@ class WorkspaceTools:
             return f"Failed to write {path}: {exc}"
         self._files_read.add(resolved)
         rel = resolved.relative_to(self.root).as_posix()
+        
+        # Audit logging
+        if self.audit_logger:
+            self.audit_logger.log_file_edit(rel, "edit_file")
+        
         return f"Edited {rel}"
 
     def _validate_anchor(
@@ -841,4 +910,49 @@ class WorkspaceTools:
             "pages": pages,
             "total": len(pages),
         }
+        
+        # Audit logging for web requests
+        if self.audit_logger:
+            for url in normalized:
+                self.audit_logger.log_web_request(url)
+        
         return self._clip(json.dumps(output, indent=2, ensure_ascii=True), self.max_file_chars)
+    
+    def log_evidence(
+        self,
+        entity: str,
+        relationship: str,
+        source: str,
+        confidence: str = "medium",
+        target: str | None = None,
+        notes: str | None = None,
+    ) -> str:
+        """
+        Log evidence for investigation tracking.
+        
+        Args:
+            entity: Main entity being documented (e.g., "Brock Pierce")
+            relationship: Type of relationship/finding (e.g., "co-founder")
+            source: Source of evidence (e.g., "jmail.world email 2014-03-15")
+            confidence: Confidence level - must be "low", "medium", or "high"
+            target: Related entity if applicable (e.g., "Tether")
+            notes: Optional additional context
+        
+        Returns:
+            Success message or error
+        """
+        if confidence not in ("low", "medium", "high"):
+            return f"Invalid confidence level: {confidence}. Must be 'low', 'medium', or 'high'."
+        
+        try:
+            self.evidence_tracker.log_evidence(
+                entity=entity,
+                relationship=relationship,
+                source=source,
+                confidence=confidence,  # type: ignore
+                target=target,
+                notes=notes,
+            )
+            return f"Evidence logged: {entity} -> {relationship} -> {target or '(none)'} [{confidence} confidence]"
+        except Exception as exc:
+            return f"Failed to log evidence: {exc}"
