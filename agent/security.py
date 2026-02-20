@@ -7,11 +7,9 @@ from typing import Literal
 
 # Regex patterns for detecting secrets and sensitive data
 _API_KEY_PATTERNS = [
-    re.compile(r'\b(sk-[a-zA-Z0-9]{20,})\b'),  # OpenAI/Anthropic style
-    re.compile(r'\b(key-[a-zA-Z0-9]{20,})\b'),  # Generic key-
-    re.compile(r'\b(token-[a-zA-Z0-9]{20,})\b'),  # Generic token-
-    re.compile(r'\b(api[_-]?key[_-]?[a-zA-Z0-9]{16,})\b', re.IGNORECASE),
-    re.compile(r'\b([a-zA-Z0-9]{32,})\b'),  # Long hex strings (low confidence)
+    re.compile(r'sk-[a-zA-Z0-9-]{8,}'),  # OpenAI/Anthropic style (sk-ant-, sk-proj-, etc.)
+    re.compile(r'key-[a-zA-Z0-9]{16,}'),  # Generic key-
+    re.compile(r'token-[a-zA-Z0-9]{16,}'),  # Generic token-
 ]
 
 _AWS_PATTERNS = [
